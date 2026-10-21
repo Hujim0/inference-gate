@@ -1,0 +1,16 @@
+[Unit]
+Description=Game-aware inference admission gate
+After=network.target gamestatus.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/inference-gate -state %h/.gamestatus -backend http://127.0.0.1:11434 -listen 127.0.0.1:11435
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=35
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
