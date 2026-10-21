@@ -169,6 +169,19 @@ Idle polling and successful requests do not log; startup, policy changes, and
 errors go to stderr/the journal. Unit stop allows 35 seconds for the default
 30-second drain; increase both if you choose a longer shutdown timeout.
 
+### Current deployment on ellis
+
+As of 2026-10-22, the stripped binary and this user unit are installed on ellis
+(Debian under WSL2). `inference-gate.service` is enabled and running, bound to
+`127.0.0.1:11435`. The active game state and both native `/api/*` and
+OpenAI-compatible `/v1/*` 503 response formats were checked against the running
+service. The deployed binary's SHA-256 matched the local build.
+
+Clients have not been changed to use the gate. The configured default backend,
+Ollama at `127.0.0.1:11434`, was not listening at deployment, so inference through
+the gate will return `502 backend_unavailable` until a backend is running there.
+The gate does not start Ollama or redirect existing client traffic.
+
 ## Tests and footprint
 
 ```sh

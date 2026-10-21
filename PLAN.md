@@ -88,7 +88,7 @@ Completed locally on CachyOS x86-64 using Go 1.27.1, 2026-10-21:
 - The systemd unit passed `systemd-analyze --user verify` using a temporary copy
   whose executable path points at the built local binary. The template's normal
   `%h/.local/bin/inference-gate` path requires installation before verification
-  there. No service was installed or started.
+  there.
 - Idle process measured 12,196 KiB RSS and seven OS threads. A six-second sample
   with live polling recorded less than one 10 ms CPU accounting tick. This is
   a local observation, not a memory cap or an ellis measurement.
@@ -97,5 +97,20 @@ Completed locally on CachyOS x86-64 using Go 1.27.1, 2026-10-21:
   reproduction commands are in README.md.
 
 The independent repository uses branch `main`. No remote or publication is
-configured. Live Ollama/vLLM models, model unloading, GPU memory release, and
-deployment on ellis remain explicitly outside this completed iteration.
+configured. Live Ollama/vLLM models, model unloading, and GPU memory release
+remain follow-up work.
+
+### Deployment on ellis (2026-10-22)
+
+- Copied the built binary to `~/.local/bin/inference-gate`; SHA-256 matches the
+  local build. Installed `deploy/inference-gate.service` under the user's
+  systemd directory, enabled it, and verified it stays active with zero restarts.
+- The listener is `127.0.0.1:11435`. While the detector reported
+  `active=true game="ZenlessZoneZero"`, `/gate/status` reported
+  `blocked/game_active`. Live POST requests to `/api/generate` and
+  `/v1/chat/completions` both returned HTTP 503 with the expected client-specific
+  error shape and `Retry-After: 2`.
+- No inference clients were redirected. No backend was listening at the
+  configured Ollama address `127.0.0.1:11434` at deployment; inference requests
+  will return 502 until a backend is started there. The gate does not start or
+  stop a backend, unload models, or release GPU memory.
