@@ -25,6 +25,20 @@ make build
 ./bin/inference-gate
 ```
 
+To build the same standalone binary using Docker instead of installing Go on
+the host, use Docker Buildx and Make:
+
+```sh
+make build-docker
+```
+
+This compiles in the official `golang:1.27.3-alpine` builder stage, exports the
+binary to `bin/inference-gate`, and does not start a container or install the
+service. The final Docker build stage is only an artifact export stage. The
+default target is `linux/amd64`; choose another Go-supported target, for example
+`make build-docker DOCKER_PLATFORM=linux/arm64`. Use the regular `make build`
+target when building natively with Go.
+
 Defaults: listen on `127.0.0.1:11435`, forward to `http://127.0.0.1:11434`, read
 `$HOME/.gamestatus`, poll every two seconds, reopen after 30 seconds of fresh
 inactive state. An absent state file starts the gate blocked; health/status still
@@ -189,6 +203,7 @@ make check          # go vet plus all tests with the race detector
 make integration    # HTTP integration tests only, with races checked
 make e2e            # build and exercise the actual CLI process
 make build          # stripped static Linux binary, no runtime Go installation
+make build-docker   # build the binary with Docker Buildx; does not run a container
 go test ./internal/gate -run '^$' -bench . -benchmem
 ```
 

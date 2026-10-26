@@ -114,3 +114,13 @@ remain follow-up work.
   configured Ollama address `127.0.0.1:11434` at deployment; inference requests
   will return 502 until a backend is started there. The gate does not start or
   stop a backend, unload models, or release GPU memory.
+
+### Docker build-only workflow (2026-10-26)
+
+- `make build-docker`: Docker Buildx 0.38.1 built the Linux/amd64 artifact with
+  the official Go 1.27.3 Alpine image and exported it to `bin/inference-gate`.
+  The BuildKit `scratch` target exports only the executable; no runtime image was
+  launched and the existing ellis service was not modified.
+- The 7,217,312-byte static binary passed a live health/status and SIGTERM smoke
+  check. A missing state file reported `state_unavailable` and kept the gate
+  blocked. See README.md for the build command and platform override.
