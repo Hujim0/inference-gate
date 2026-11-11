@@ -11,15 +11,14 @@ func stateData(active, game string, updated, cached int64) string {
 	return fmt.Sprintf("active=%s\ngame=\"%s\"\nupdated_at=%d\ncached_at=%d\n", active, game, updated, cached)
 }
 
-func TestSnapshotFormat(t *testing.T) {
-	// Match precisely the escaping used by the C cache writer.
+func TestProducerSnapshotEscapingAndValidation(t *testing.T) {
 	valid := "active=true\ngame=\"Game \\\"Test\\\" \\\\ \\$ \\`\"\nupdated_at=100\ncached_at=101\n"
-	s, err := parseSnapshot([]byte(valid))
+	s, err := parseProducerSnapshot([]byte(valid))
 	if err != nil || s.game != "Game \"Test\" \\ $ `" {
 		t.Fatalf("parse title: %#v, %v", s, err)
 	}
 	for _, text := range []string{valid, strings.ReplaceAll(valid, "\n", "\r\n"), stateData("unknown", "", 0, 101), stateData("false", "", 100, 101)} {
-		if _, err := parseSnapshot([]byte(text)); err != nil {
+		if _, err := parseProducerSnapshot([]byte(text)); err != nil {
 			t.Errorf("valid snapshot rejected: %q: %v", text, err)
 		}
 	}
@@ -46,7 +45,7 @@ func TestSnapshotFormat(t *testing.T) {
 	invalid["unquoted"] = strings.Replace(invalid["unquoted"], `game=""`, "game=foo", 1)
 	for name, text := range invalid {
 		t.Run(name, func(t *testing.T) {
-			if _, err := parseSnapshot([]byte(text)); err == nil {
+			if _, err := parseProducerSnapshot([]byte(text)); err == nil {
 				t.Fatalf("accepted %q", text)
 			}
 		})
@@ -81,7 +80,7 @@ func FuzzSnapshot(f *testing.F) {
 	f.Add([]byte(stateData("true", `Game \\"title`, 100, 101)))
 	f.Add([]byte(stateData("unknown", "", 0, 101)))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		s, err := parseSnapshot(data)
+		s, err := parseProducerSnapshot(data)
 		if err != nil {
 			return
 		}

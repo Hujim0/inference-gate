@@ -25,17 +25,14 @@ func benchmarkGate(b *testing.B, backend string) *Gate {
 	return g
 }
 
-// Includes time.Now, the freshness/policy check, mutex, and counter updates.
-func BenchmarkAdmission(b *testing.B) {
+func BenchmarkAdmissionPolicyCheckWithFreshnessAndCounters(b *testing.B) {
 	g := benchmarkGate(b, "http://127.0.0.1:1")
-	// Keep synthetic benchmark state fresh for long benchmark runs.
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		now := time.Now()
 		g.mu.Lock()
-		g.state.cached = now.Unix()
-		g.state.updated = now.Unix()
+		setBenchmarkSnapshotLocked(g, now)
 		if g.statusLocked(now).Mode != "open" {
 			b.Fatal("not open")
 		}
@@ -45,9 +42,12 @@ func BenchmarkAdmission(b *testing.B) {
 	}
 }
 
-// Compare complete localhost HTTP requests, including the client and backend.
-// Allocation figures here describe the entire test process, not just the gate.
-func BenchmarkHTTP(b *testing.B) {
+func setBenchmarkSnapshotLocked(g *Gate, now time.Time) {
+	g.state.cached = now.Unix()
+	g.state.updated = now.Unix()
+}
+
+func BenchmarkEndToEndLocalHTTPRequests(b *testing.B) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{"response":"ok"}`) }))
 	defer backend.Close()
 	g := benchmarkGate(b, backend.URL)
@@ -55,7 +55,6 @@ func BenchmarkHTTP(b *testing.B) {
 	defer proxy.Close()
 	ctxDone := make(chan struct{})
 	defer close(ctxDone)
-	// Refresh only in this benchmark to prevent the fixture expiring during long runs.
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -65,8 +64,7 @@ func BenchmarkHTTP(b *testing.B) {
 				return
 			case <-ticker.C:
 				g.mu.Lock()
-				g.state.cached = time.Now().Unix()
-				g.state.updated = time.Now().Unix()
+				setBenchmarkSnapshotLocked(g, time.Now())
 				g.mu.Unlock()
 			}
 		}

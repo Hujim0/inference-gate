@@ -87,7 +87,7 @@ func request(t *testing.T, client *http.Client, method, url string) (int, string
 	return res.StatusCode, string(b)
 }
 
-func TestPolicyDebounceAndWatcherStall(t *testing.T) {
+func TestPolicyDebounceFreshnessStallRecoveryAndActivation(t *testing.T) {
 	g, path := newGate(t, "http://127.0.0.1:1", 30*time.Second)
 	now := time.Now()
 	n := now.Unix()
@@ -95,37 +95,34 @@ func TestPolicyDebounceAndWatcherStall(t *testing.T) {
 	if s := statusAt(now); s.Reason != "restore_delay" {
 		t.Fatalf("startup: %+v", s)
 	}
-	// Maintain fresh heartbeats while advancing the policy's monotonic clock.
 	for i := 1; i <= 30; i++ {
 		at := now.Add(time.Duration(i) * time.Second)
 		publish(t, path, stateData("false", "", at.Unix(), at.Unix()))
-		g.Refresh(at)
+		g.RefreshFromSingleWatcher(at)
 	}
 	if s := statusAt(now.Add(30 * time.Second)); s.Mode != "open" {
 		t.Fatalf("not restored: %+v", s)
 	}
-	// A request must reject expired timestamps even with no watcher updates.
 	if s := statusAt(now.Add(41 * time.Second)); s.Reason != "cache_stale" {
 		t.Fatalf("watcher stall: %+v", s)
 	}
-	// Recovery after a gap must start a new delay, not reuse the old one.
 	publish(t, path, stateData("false", "", n+42, n+42))
-	g.Refresh(now.Add(42 * time.Second))
+	g.RefreshFromSingleWatcher(now.Add(42 * time.Second))
 	if s := statusAt(now.Add(42 * time.Second)); s.Reason != "restore_delay" {
 		t.Fatalf("gap recovery: %+v", s)
 	}
 	publish(t, path, stateData("true", "Game", n+43, n+43))
-	g.Refresh(now.Add(43 * time.Second))
+	g.RefreshFromSingleWatcher(now.Add(43 * time.Second))
 	if s := statusAt(now.Add(43 * time.Second)); s.Reason != "game_active" {
 		t.Fatalf("activation: %+v", s)
 	}
 	publish(t, path, stateData("false", "", n+44, n+44))
-	g.Refresh(now.Add(44 * time.Second))
+	g.RefreshFromSingleWatcher(now.Add(44 * time.Second))
 	if s := statusAt(now.Add(44 * time.Second)); s.Reason != "restore_delay" {
 		t.Fatal(s)
 	}
 	publish(t, path, stateData("unknown", "", 0, n+45))
-	g.Refresh(now.Add(45 * time.Second))
+	g.RefreshFromSingleWatcher(now.Add(45 * time.Second))
 	if s := statusAt(now.Add(45 * time.Second)); s.State != "unknown" || s.Reason != "state_unknown" {
 		t.Fatal(s)
 	}
@@ -171,7 +168,7 @@ func TestIntegrationRoutesAndForwarding(t *testing.T) {
 		t.Fatalf("forwarding: %+v %q", res, string(data))
 	}
 	fresh(t, path, "true")
-	g.Refresh(time.Now())
+	g.RefreshFromSingleWatcher(time.Now())
 	before := hits.Load()
 	for _, route := range []string{"/api/generate", "/api/chat", "/api/embed", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/api/pull", "/api/load", "/new-api", "/v1/models?load=true", "/v1/%6dodels", "//v1/models"} {
 		for _, method := range []string{"GET", "POST"} {
@@ -249,7 +246,7 @@ func TestIntegrationStreamingDrain(t *testing.T) {
 				t.Fatal(s)
 			}
 			fresh(t, path, "true")
-			g.Refresh(time.Now())
+			g.RefreshFromSingleWatcher(time.Now())
 			code, _ := request(t, server.Client(), "POST", server.URL+"/api/chat")
 			if code != 503 {
 				t.Fatal(code)
@@ -331,12 +328,12 @@ func TestIntegrationWatcherAndConcurrentAdmission(t *testing.T) {
 	}
 	for i := 0; i < 12; i++ {
 		fresh(t, path, "true")
-		g.Refresh(time.Now())
+		g.RefreshFromSingleWatcher(time.Now())
 		if s := g.Status(); s.Reason != "game_active" {
 			t.Fatal(s)
 		}
 		fresh(t, path, "false")
-		g.Refresh(time.Now())
+		g.RefreshFromSingleWatcher(time.Now())
 	}
 	wg.Wait()
 	if !g.Status().Drained {
@@ -362,7 +359,7 @@ func TestIntegrationBadSnapshotsBlock(t *testing.T) {
 		{stateData("unknown", "", 0, n), "state_unknown"},
 	} {
 		publish(t, path, tc.text)
-		g.Refresh(time.Now())
+		g.RefreshFromSingleWatcher(time.Now())
 		r := httptest.NewRecorder()
 		g.ServeHTTP(r, httptest.NewRequest("POST", "/api/chat", nil))
 		if r.Code != 503 || !strings.Contains(r.Body.String(), tc.reason) {
@@ -390,7 +387,7 @@ func TestNonregularStateDoesNotBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan snapshot, 1)
-	go func() { done <- readSnapshot(path) }()
+	go func() { done <- readRegularSnapshotNonblocking(path) }()
 	select {
 	case s := <-done:
 		if s.problem != "state_invalid" {
@@ -399,7 +396,7 @@ func TestNonregularStateDoesNotBlock(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("FIFO blocked state reader")
 	}
-	if s := readSnapshot(t.TempDir()); s.problem != "state_invalid" {
+	if s := readRegularSnapshotNonblocking(t.TempDir()); s.problem != "state_invalid" {
 		t.Fatal(s)
 	}
 }

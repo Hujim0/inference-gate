@@ -53,14 +53,7 @@ func run() error {
 		return err
 	}
 	defer listener.Close()
-	srv := &http.Server{
-		Handler:           g,
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-		ErrorLog:          logger,
-		// No whole-response timeout: inference streams can be long-lived.
-	}
+	srv := newStreamingHTTPServer(g, logger)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	watchDone := make(chan struct{})
@@ -88,5 +81,15 @@ func run() error {
 		<-watchDone
 		<-serveDone
 		return err
+	}
+}
+
+func newStreamingHTTPServer(g *gate.Gate, logger *log.Logger) *http.Server {
+	return &http.Server{
+		Handler:           g,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+		ErrorLog:          logger,
 	}
 }

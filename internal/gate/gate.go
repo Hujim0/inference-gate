@@ -1,4 +1,3 @@
-// Package gate provides an inference admission gate and streaming reverse proxy.
 package gate
 
 import (
@@ -64,16 +63,11 @@ func New(c Config) (*Gate, error) {
 	if c.StatePath == "" || c.PollInterval <= 0 || c.RestoreDelay < 0 {
 		return nil, fmt.Errorf("state path is required, poll interval must be positive, and restore delay must be nonnegative")
 	}
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.Proxy = nil // Local model traffic must not inherit HTTP_PROXY.
-	t.MaxIdleConns = 4
-	t.MaxIdleConnsPerHost = 4
-	t.IdleConnTimeout = 60 * time.Second
+	t := localBackendTransport()
 	g := &Gate{config: c, transport: t}
 	g.proxy = &httputil.ReverseProxy{
 		Rewrite: func(p *httputil.ProxyRequest) {
-			p.SetURL(u)
-			// Do not trust client-supplied forwarded identity headers.
+			rewriteBackendRequestWithoutClientForwardedHeaders(p, u)
 		},
 		Transport:     t,
 		BufferPool:    &bufferPool{},
@@ -86,17 +80,28 @@ func New(c Config) (*Gate, error) {
 			if c.Logger != nil {
 				c.Logger.Printf("backend request failed: %v", err)
 			}
-			writeBackendError(w, r, http.StatusBadGateway, "backend_unavailable", "Inference backend is unavailable.")
+			writeClientCompatibleBackendError(w, r, http.StatusBadGateway, "backend_unavailable", "Inference backend is unavailable.")
 		},
 	}
-	g.Refresh(time.Now())
+	g.RefreshFromSingleWatcher(time.Now())
 	return g, nil
 }
 
-// Refresh is serialized with admission. The file is reopened for atomic replacements.
-// Call from one watcher only; requests never perform filesystem I/O.
-func (g *Gate) Refresh(now time.Time) {
-	s := readSnapshot(g.config.StatePath)
+func rewriteBackendRequestWithoutClientForwardedHeaders(p *httputil.ProxyRequest, backend *url.URL) {
+	p.SetURL(backend)
+}
+
+func localBackendTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	t.MaxIdleConns = 4
+	t.MaxIdleConnsPerHost = 4
+	t.IdleConnTimeout = 60 * time.Second
+	return t
+}
+
+func (g *Gate) RefreshFromSingleWatcher(now time.Time) {
+	s := readRegularSnapshotNonblocking(g.config.StatePath)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	previousInactive := g.state.reason(now) == "" && g.state.active == "false"
@@ -119,7 +124,7 @@ func (g *Gate) Watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			g.Refresh(time.Now())
+			g.RefreshFromSingleWatcher(time.Now())
 		}
 	}
 }
@@ -172,7 +177,6 @@ func (g *Gate) logLocked(now time.Time) {
 	}
 }
 
-// BeginShutdown closes admission before net/http starts draining connections.
 func (g *Gate) BeginShutdown() {
 	g.mu.Lock()
 	g.stopping = true
@@ -182,9 +186,7 @@ func (g *Gate) BeginShutdown() {
 
 func (g *Gate) CloseIdleConnections() { g.transport.CloseIdleConnections() }
 
-// Only these exact read-only routes bypass admission. Unknown/new backend routes
-// are gated by default, including model loading and administrative mutations.
-func readOnly(r *http.Request) bool {
+func isAllowlistedReadOnlyRequest(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
@@ -213,7 +215,7 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, g.Status())
 		return
 	}
-	if readOnly(r) {
+	if isAllowlistedReadOnlyRequest(r) {
 		g.proxy.ServeHTTP(w, r)
 		return
 	}
@@ -222,7 +224,7 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.Mode != "open" {
 		g.mu.Unlock()
 		w.Header().Set("Retry-After", "2")
-		writeBackendError(w, r, http.StatusServiceUnavailable, s.Reason, "Inference is paused: "+s.Reason+".")
+		writeClientCompatibleBackendError(w, r, http.StatusServiceUnavailable, s.Reason, "Inference is paused: "+s.Reason+".")
 		return
 	}
 	g.active++
@@ -250,8 +252,7 @@ func writeError(w http.ResponseWriter, code int, reason, message string) {
 	}{errorDetail{message, "inference_gate", reason}})
 }
 
-func writeBackendError(w http.ResponseWriter, r *http.Request, code int, reason, message string) {
-	// Ollama native clients decode error as a string. OpenAI clients expect an object.
+func writeClientCompatibleBackendError(w http.ResponseWriter, r *http.Request, code int, reason, message string) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		writeJSON(w, code, struct {
 			Error string `json:"error"`

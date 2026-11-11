@@ -26,9 +26,7 @@ type snapshot struct {
 	problem string
 }
 
-func readSnapshot(path string) snapshot {
-	// Linux/WSL: a mistaken FIFO must not hang startup or the watcher in open().
-	// Regular files are unaffected by O_NONBLOCK.
+func readRegularSnapshotNonblocking(path string) snapshot {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return snapshot{problem: "state_unavailable"}
@@ -42,15 +40,14 @@ func readSnapshot(path string) snapshot {
 	if err != nil {
 		return snapshot{problem: "state_unavailable"}
 	}
-	s, err := parseSnapshot(data)
+	s, err := parseProducerSnapshot(data)
 	if err != nil {
 		return snapshot{problem: "state_invalid"}
 	}
 	return s
 }
 
-// This is the producer's data format, not shell syntax or a general INI file.
-func parseSnapshot(data []byte) (snapshot, error) {
+func parseProducerSnapshot(data []byte) (snapshot, error) {
 	bad := func() (snapshot, error) { return snapshot{}, fmt.Errorf("invalid game state snapshot") }
 	if len(data) == 0 || len(data) > maxSnapshot || data[len(data)-1] != '\n' || !utf8.Valid(data) {
 		return bad()

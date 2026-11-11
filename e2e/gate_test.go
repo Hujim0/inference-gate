@@ -1,5 +1,3 @@
-// These tests build and execute the real CLI with a race-instrumented proxy.
-// The fake backend speaks HTTP and streams bytes; no model/GPU is required.
 package e2e
 
 import (
@@ -202,7 +200,7 @@ func expectRequest(t *testing.T, p *process, method, path string, want int, cont
 	}
 }
 
-func TestE2EPolicyStreamingRecoveryAndRestart(t *testing.T) {
+func TestE2EPolicyStreamingRecoveryAndRestartWithActiveSnapshot(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
 	releaseStream := func() { once.Do(func() { close(release) }) }
@@ -266,7 +264,6 @@ func TestE2EPolicyStreamingRecoveryAndRestart(t *testing.T) {
 	publish(t, path, "false", n, n-11)
 	await(t, func() bool { return getStatus(t, p).Reason == "cache_stale" })
 	expectRequest(t, p, "POST", "/api/generate", 503, "cache_stale")
-	// An active state must survive a gate restart without ever trusting old policy.
 	fresh(t, path, "true")
 	await(t, func() bool { return getStatus(t, p).Reason == "game_active" })
 	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
